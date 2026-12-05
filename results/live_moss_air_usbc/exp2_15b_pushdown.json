@@ -1,0 +1,36 @@
+{
+  "model": "/Users/lt/.cache/huggingface/hub/models--Qwen--Qwen2.5-1.5B-Instruct/snapshots/989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+  "wire_reduction_factor": 55.3,
+  "rows": [
+    {
+      "mode": "monolithic_1.5b_moss_mps",
+      "moss_layer_mb": 2499.27,
+      "air_layer_mb": 0.0,
+      "inter_stage_kb": 0.0,
+      "ttft_ms": 476.1,
+      "decode_tps": 18.37,
+      "exact_match": true,
+      "text": " Pipeline parallelism allows for the execution of multiple sub-tasks concurrently on different nodes, thereby reducing the memory footprint per node by offloading some of the computation to"
+    },
+    {
+      "mode": "two_node_1.5b_full_logits",
+      "moss_layer_mb": 1695.94,
+      "air_layer_mb": 803.34,
+      "inter_stage_kb": 9771.6,
+      "ttft_ms": 172.9,
+      "decode_tps": 15.43,
+      "exact_match": true,
+      "text": " Pipeline parallelism allows for the execution of multiple sub-tasks concurrently on different nodes, thereby reducing the memory footprint per node by offloading some of the computation to"
+    },
+    {
+      "mode": "two_node_1.5b_sampling_pushdown",
+      "moss_layer_mb": 1695.94,
+      "air_layer_mb": 803.34,
+      "inter_stage_kb": 176.6,
+      "ttft_ms": 109.9,
+      "decode_tps": 17.31,
+      "exact_match": true,
+      "text": " Pipeline parallelism allows for the execution of multiple sub-tasks concurrently on different nodes, thereby reducing the memory footprint per node by offloading some of the computation to"
+    }
+  ]
+}

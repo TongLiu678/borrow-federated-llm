@@ -1,0 +1,55 @@
+{
+  "experiment": "exp4_zero_disk_14b",
+  "timestamp_utc": "2026-12-03T12:33:15.939487+00:00",
+  "model_name": "mlx-community/Qwen2.5-14B-Instruct-4bit",
+  "model_path": "/Users/lt/.cache/huggingface/hub/models--mlx-community--Qwen2.5-14B-Instruct-4bit/snapshots/dad510143ae5cdb1466778bde3161460f9e9f604",
+  "total_layers": 48,
+  "split": "0-32+32-48",
+  "link_desc": "USB-C 192.168.2.1:8742",
+  "max_new_tokens": 32,
+  "air_disk": {
+    "before_kb": 9304748,
+    "after_kb": 9313252,
+    "before_gib": 8.873699188232422,
+    "after_gib": 8.88180923461914,
+    "delta_mib": -8.3046875
+  },
+  "zero_disk_push": {
+    "total_wire_bytes": 2915825614,
+    "total_wire_mib": 2780.747999191284,
+    "push_seconds": 81.94185016700067,
+    "mb_per_sec": 33.935626221814765
+  },
+  "rows": [
+    {
+      "mode": "monolithic_moss_14b_q4",
+      "moss_weight_mb": 7924.42,
+      "air_weight_mb": 0.0,
+      "wire_kb": 0.0,
+      "ttft_ms": 268.2,
+      "decode_tps": 10.23,
+      "exact_match": true,
+      "text": " one with a large SSD and one with a small SSD.\nZero-disk remote weight streaming is a technique that allows large language models (LLMs) to run"
+    },
+    {
+      "mode": "two_node_zero_disk_14b_q4",
+      "moss_weight_mb": 5143.72,
+      "air_weight_mb": 2780.7,
+      "wire_kb": 570.6,
+      "ttft_ms": 341.3,
+      "decode_tps": 10.3,
+      "exact_match": true,
+      "text": " one with a large SSD and one with a small SSD.\nZero-disk remote weight streaming is a technique that allows large language models (LLMs) to run"
+    }
+  ],
+  "gateway_smoke": {
+    "health_mode": "two_node_zero_disk",
+    "health_split": "0-32+32-48",
+    "completion_tokens": 35,
+    "ttft_ms": 598.39,
+    "decode_tps": 10.44,
+    "sse_done": true,
+    "stream_matches_nonstream": true,
+    "reply_text": "存算分离大模型推理是指在处理大规模模型的推理任务时，将模型的存储和计算过程分开处理的技术方法，以提高效率和灵活性。"
+  }
+}

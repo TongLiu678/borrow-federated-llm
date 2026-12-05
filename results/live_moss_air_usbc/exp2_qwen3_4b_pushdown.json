@@ -1,0 +1,38 @@
+{
+  "model": "/Users/lt/.cache/huggingface/hub/models--Qwen--Qwen3-4B/snapshots/1cfa9a7208912126459214e8b04321603b3df60c",
+  "dtype": "float16",
+  "split": "0-24+24-36",
+  "wire_reduction_factor": 31.8,
+  "rows": [
+    {
+      "mode": "monolithic_qwen3_4b_moss_mps",
+      "moss_layer_mb": 6930.37,
+      "air_layer_mb": 0.0,
+      "inter_stage_kb": 0.0,
+      "ttft_ms": 360.5,
+      "decode_tps": 6.47,
+      "exact_match": true,
+      "text": " Pipeline parallelism divides the model into segments, allowing each segment to process a different part of the input sequence, thereby reducing"
+    },
+    {
+      "mode": "two_node_qwen3_4b_full_logits",
+      "moss_layer_mb": 4620.25,
+      "air_layer_mb": 2310.12,
+      "inter_stage_kb": 7479.7,
+      "ttft_ms": 287.6,
+      "decode_tps": 7.36,
+      "exact_match": true,
+      "text": " Pipeline parallelism divides the model into segments, allowing each segment to process a different part of the input sequence, thereby reducing"
+    },
+    {
+      "mode": "two_node_qwen3_4b_sampling_pushdown",
+      "moss_layer_mb": 4620.25,
+      "air_layer_mb": 2310.12,
+      "inter_stage_kb": 235.5,
+      "ttft_ms": 177.5,
+      "decode_tps": 7.85,
+      "exact_match": true,
+      "text": " Pipeline parallelism divides the model into segments, allowing each segment to process a different part of the input sequence, thereby reducing"
+    }
+  ]
+}

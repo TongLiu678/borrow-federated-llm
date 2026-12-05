@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "borrow-federated-llm"
+version = "0.1.0"
+description = "Cross-OS storage-compute federated LLM runtime combining Borrow Storage leases, bounded KV borrowing, and hybrid serial-parallel execution."
+readme = "README.md"
+license = {text = "Apache-2.0"}
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=1.26",
+    "safetensors>=0.4",
+    "torch>=2.2",
+    "transformers>=4.45",
+]
+
+[project.optional-dependencies]
+mlx = [
+    "mlx>=0.20",
+    "mlx-lm>=0.20",
+]
+dev = [
+    "pytest>=8.0",
+    "matplotlib>=3.8",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]

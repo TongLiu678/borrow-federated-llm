@@ -1,0 +1,80 @@
+{
+  "model": "/Users/lt/.cache/huggingface/hub/models--Qwen--Qwen2.5-0.5B-Instruct/snapshots/7ae557604adf67be50417f59c2c2f167def9a775",
+  "prompt": "Explain in one concise sentence why pipeline parallelism reduces per-node memory footprint during large language model inference:",
+  "stage1_url": "http://192.168.2.1:8742",
+  "stage1_health": {
+    "backend": "mlx_metal",
+    "device": "Device(gpu, 0)",
+    "dtype": "mlx.float16",
+    "start_layer": 17,
+    "end_layer": 24,
+    "num_layers": 7,
+    "is_first": false,
+    "is_last": true,
+    "streaming_enabled": false,
+    "enable_prefetch": false,
+    "max_resident_layers": 7,
+    "resident_layers": 7,
+    "peak_resident_layers": 7,
+    "resident_layer_bytes": 208773376,
+    "peak_resident_layer_bytes": 208773376,
+    "total_stage_layer_bytes": 208773376,
+    "non_layer_bytes": 272271104,
+    "layer_fetches": 0,
+    "prefetch_submitted": 0,
+    "prefetch_hits": 0,
+    "evictions": 0,
+    "io_wait_seconds": 0.0,
+    "compute_seconds": 0.0,
+    "forward_calls": 0,
+    "active_sessions": 0
+  },
+  "rows": [
+    {
+      "mode": "monolithic_full_ram_moss_mps",
+      "frameworks": "PyTorch (MPS)",
+      "split": "0-24 (MOSS)",
+      "moss_layer_mb": 682.63,
+      "air_layer_mb": 0.0,
+      "wire_bytes": 0,
+      "ttft_ms": 240.1,
+      "decode_tps": 39.86,
+      "exact_match": true,
+      "text": " Pipeline parallelism significantly reduces the memory footprint per node during large language model inference by distributing the inference tasks across multiple nodes,"
+    },
+    {
+      "mode": "two_node_pp_live_cross_framework_usbc",
+      "frameworks": "PyTorch MPS (MOSS) -> MLX Metal (Air)",
+      "split": "0-17 (MOSS) + 17-24 (Air)",
+      "moss_layer_mb": 483.53,
+      "air_layer_mb": 199.1,
+      "wire_bytes": 7525253,
+      "ttft_ms": 168.6,
+      "decode_tps": 27.89,
+      "exact_match": true,
+      "text": " Pipeline parallelism significantly reduces the memory footprint per node during large language model inference by distributing the inference tasks across multiple nodes,",
+      "per_stage_latency_s": [
+        0.4047,
+        0.5852
+      ],
+      "per_stage_wire_bytes": [
+        93651,
+        7431602
+      ]
+    },
+    {
+      "mode": "two_node_hybrid_pp_live_subram_usbc",
+      "frameworks": "PyTorch MPS Sub-RAM (MOSS) -> MLX Metal (Air)",
+      "split": "0-17 [cap 6] + 17-24 (Air)",
+      "moss_layer_mb": 170.66,
+      "air_layer_mb": 199.1,
+      "wire_bytes": 3798518,
+      "ttft_ms": 1186.2,
+      "decode_tps": 0.55,
+      "exact_match": true,
+      "text": " Pipeline parallelism significantly reduces the memory footprint per node during large",
+      "prefetch_hits": 187,
+      "layer_fetches": 198
+    }
+  ]
+}
