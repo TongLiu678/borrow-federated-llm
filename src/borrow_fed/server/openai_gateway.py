@@ -18,6 +18,7 @@ import argparse
 import gc
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import re
 import secrets
@@ -36,6 +37,7 @@ from borrow_fed.exp2_hybrid_pp.mlx_stage_qwen import (
     MlxShardedQwenStage,
     push_stage_from_local_model,
 )
+from borrow_fed.telemetry import TelemetryLogger
 
 
 _HEALTH_ROUTE = re.compile(r"^/v1/health/?$")
@@ -266,8 +268,14 @@ class _GatewayHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, addr: tuple[str, int], engine: FederatedMlxEngine):
+    def __init__(
+        self,
+        addr: tuple[str, int],
+        engine: FederatedMlxEngine,
+        telemetry: TelemetryLogger | None = None,
+    ):
         self.engine = engine
+        self.telemetry = telemetry
         super().__init__(addr, _GatewayHandler)
 
 
@@ -297,9 +305,52 @@ class _GatewayHandler(BaseHTTPRequestHandler):
         self._cors_headers()
         self.end_headers()
 
+    def _record_telemetry(
+        self,
+        *,
+        comp_id: str,
+        model_name: str,
+        stream: bool,
+        prompt_tokens: int,
+        completion_tokens: int,
+        ttft_ms: float,
+        decode_tps: float,
+        total_ms: float,
+        wire_bytes: int,
+        finish_reason: str | None,
+        failovers_before: int,
+        error: str = "",
+    ) -> None:
+        logger = getattr(self.server, "telemetry", None)
+        if logger is None:
+            return
+        failover_now = int(getattr(self.server.engine, "failover_count", 0))
+        logger.record(
+            {
+                "event": "chat_completion",
+                "request_id": comp_id,
+                "model": model_name,
+                "mode": getattr(self.server.engine, "mode", "unknown"),
+                "stream": bool(stream),
+                "prompt_tokens": int(prompt_tokens),
+                "completion_tokens": int(completion_tokens),
+                "ttft_ms": round(float(ttft_ms), 2),
+                "decode_tokens_per_sec": round(float(decode_tps), 2),
+                "total_ms": round(float(total_ms), 2),
+                "wire_bytes": int(wire_bytes),
+                "finish_reason": finish_reason,
+                "failover_triggered": failover_now > failovers_before,
+                "failover_count": failover_now,
+                "error": error or None,
+            }
+        )
+
     def do_GET(self) -> None:
         if _HEALTH_ROUTE.match(self.path):
-            self._send_json(200, self.server.engine.status())
+            health = dict(self.server.engine.status())
+            telemetry = getattr(self.server, "telemetry", None)
+            health["telemetry_log"] = str(telemetry.path) if telemetry is not None else None
+            self._send_json(200, health)
             return
         if _MODELS_ROUTE.match(self.path):
             self._send_json(
@@ -323,6 +374,17 @@ class _GatewayHandler(BaseHTTPRequestHandler):
         if not _CHAT_ROUTE.match(self.path):
             self._send_json(404, {"error": {"message": "Not found", "type": "not_found"}})
             return
+        comp_id = f"chatcmpl-{secrets.token_hex(8)}"
+        model_name = getattr(self.server.engine, "model_id", "unknown")
+        stream = False
+        prompt_tokens = 0
+        completion_tokens = 0
+        ttft_ms = 0.0
+        wire_bytes = 0
+        finish_reason: str | None = None
+        failovers_before = int(getattr(self.server.engine, "failover_count", 0))
+        t0 = time.perf_counter()
+        telemetry_recorded = False
         try:
             length = int(self.headers.get("Content-Length", "0"))
             req = json.loads(self.rfile.read(length).decode("utf-8"))
@@ -331,8 +393,7 @@ class _GatewayHandler(BaseHTTPRequestHandler):
             temperature = float(req.get("temperature", 0.0))
             stream = bool(req.get("stream", False))
             stop = req.get("stop")
-            model_name = str(req.get("model") or self.server.engine.model_id)
-            comp_id = f"chatcmpl-{secrets.token_hex(8)}"
+            model_name = str(req.get("model") or model_name)
             created = int(time.time())
 
             prompt_tokens, gen_iter = self.server.engine.stream_chat(
@@ -351,7 +412,6 @@ class _GatewayHandler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.close_connection = True
 
-                # Initial role delta
                 first_chunk = {
                     "id": comp_id,
                     "object": "chat.completion.chunk",
@@ -364,6 +424,10 @@ class _GatewayHandler(BaseHTTPRequestHandler):
 
                 last_reason: str | None = None
                 for step in gen_iter:
+                    completion_tokens += 1
+                    if step.get("ttft_ms") is not None:
+                        ttft_ms = float(step["ttft_ms"])
+                    wire_bytes += int(step.get("wire_tx_bytes") or 0) + int(step.get("wire_rx_bytes") or 0)
                     last_reason = step["finish_reason"]
                     delta_obj: dict[str, Any] = {"content": step["delta_text"]} if step["delta_text"] else {}
                     chunk = {
@@ -385,21 +449,37 @@ class _GatewayHandler(BaseHTTPRequestHandler):
                         "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
                     }
                     self.wfile.write(f"data: {json.dumps(end_chunk, ensure_ascii=False)}\n\n".encode("utf-8"))
+                    finish_reason = "stop"
+                else:
+                    finish_reason = str(last_reason)
                 self.wfile.write(b"data: [DONE]\n\n")
                 self.wfile.flush()
+                total_s = time.perf_counter() - t0
+                dec_s = max(total_s - (ttft_ms / 1000.0), 1e-9)
+                dec_tps = max(0, completion_tokens - 1) / dec_s if completion_tokens > 1 else 0.0
+                self._record_telemetry(
+                    comp_id=comp_id,
+                    model_name=model_name,
+                    stream=True,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    ttft_ms=ttft_ms,
+                    decode_tps=dec_tps,
+                    total_ms=total_s * 1000.0,
+                    wire_bytes=wire_bytes,
+                    finish_reason=finish_reason,
+                    failovers_before=failovers_before,
+                )
+                telemetry_recorded = True
                 return
 
             chunks: list[str] = []
-            completion_tokens = 0
-            ttft_ms = 0.0
-            wire_bytes = 0
             finish_reason = "stop"
-            t0 = time.perf_counter()
             for step in gen_iter:
                 completion_tokens += 1
-                if step["ttft_ms"] is not None:
+                if step.get("ttft_ms") is not None:
                     ttft_ms = float(step["ttft_ms"])
-                wire_bytes += int(step["wire_tx_bytes"]) + int(step["wire_rx_bytes"])
+                wire_bytes += int(step.get("wire_tx_bytes") or 0) + int(step.get("wire_rx_bytes") or 0)
                 chunks.append(step["delta_text"])
                 if step["finish_reason"] is not None:
                     finish_reason = str(step["finish_reason"])
@@ -407,6 +487,20 @@ class _GatewayHandler(BaseHTTPRequestHandler):
             dec_s = max(total_s - (ttft_ms / 1000.0), 1e-9)
             dec_tps = max(0, completion_tokens - 1) / dec_s if completion_tokens > 1 else 0.0
 
+            self._record_telemetry(
+                comp_id=comp_id,
+                model_name=model_name,
+                stream=False,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                ttft_ms=ttft_ms,
+                decode_tps=dec_tps,
+                total_ms=total_s * 1000.0,
+                wire_bytes=wire_bytes,
+                finish_reason=finish_reason,
+                failovers_before=failovers_before,
+            )
+            telemetry_recorded = True
             self._send_json(
                 200,
                 {
@@ -437,15 +531,37 @@ class _GatewayHandler(BaseHTTPRequestHandler):
                 },
             )
         except Exception as exc:
+            if not telemetry_recorded:
+                self._record_telemetry(
+                    comp_id=comp_id,
+                    model_name=model_name,
+                    stream=stream,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    ttft_ms=ttft_ms,
+                    decode_tps=0.0,
+                    total_ms=(time.perf_counter() - t0) * 1000.0,
+                    wire_bytes=wire_bytes,
+                    finish_reason=finish_reason,
+                    failovers_before=failovers_before,
+                    error=str(exc),
+                )
             self._send_json(500, {"error": {"message": str(exc), "type": "internal_error"}})
 
 
 class OpenAIGatewayService:
     """Managed HTTP daemon wrapper for `FederatedMlxEngine`."""
 
-    def __init__(self, engine: FederatedMlxEngine, host: str = "127.0.0.1", port: int = 8750) -> None:
+    def __init__(
+        self,
+        engine: FederatedMlxEngine,
+        host: str = "127.0.0.1",
+        port: int = 8750,
+        telemetry_log: str | Path | None = None,
+    ) -> None:
         self.engine = engine
-        self.server = _GatewayHTTPServer((host, int(port)), engine)
+        self.telemetry = TelemetryLogger(telemetry_log) if telemetry_log else None
+        self.server = _GatewayHTTPServer((host, int(port)), engine, telemetry=self.telemetry)
         bound_host, bound_port = self.server.server_address
         self.host = bound_host
         self.port = int(bound_port)
@@ -474,6 +590,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--group-size", type=int, default=64)
     parser.add_argument("--remote-url", default=None, help="Optional Seam B Zero-Disk standby URL (e.g. http://192.168.2.1:8742)")
     parser.add_argument("--split-layer", type=int, default=None)
+    parser.add_argument(
+        "--telemetry-log",
+        default=os.environ.get("BORROW_FED_TELEMETRY_LOG"),
+        help="Optional path to append JSONL Loop Engineering request telemetry",
+    )
     args = parser.parse_args(argv)
 
     engine = FederatedMlxEngine(
@@ -485,7 +606,12 @@ def main(argv: list[str] | None = None) -> int:
         remote_url=args.remote_url,
         split_layer=args.split_layer,
     )
-    svc = OpenAIGatewayService(engine, host=args.bind, port=args.port)
+    svc = OpenAIGatewayService(
+        engine,
+        host=args.bind,
+        port=args.port,
+        telemetry_log=args.telemetry_log,
+    )
     url = svc.start()
     st = engine.status()
     print(

@@ -13,6 +13,9 @@ EXTRA_ARGS=()
 if [[ -n "${REMOTE_URL}" ]]; then
   EXTRA_ARGS+=(--remote-url "${REMOTE_URL}")
 fi
+if [[ -n "${BORROW_FED_TELEMETRY_LOG:-}" ]]; then
+  EXTRA_ARGS+=(--telemetry-log "${BORROW_FED_TELEMETRY_LOG}")
+fi
 
 exec env PYTHONPATH="${REPO_DIR}/src" "${PY}" -u -m borrow_fed.server.openai_gateway \
   --bind 127.0.0.1 \
