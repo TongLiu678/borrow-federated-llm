@@ -80,8 +80,10 @@ def summarize_telemetry(path: str | Path) -> dict[str, Any]:
     failover_reqs = [e for e in reqs if e.get("failover_triggered")]
 
     total_prompt_tokens = sum(int(e.get("prompt_tokens") or 0) for e in reqs)
+    total_prefix_cached_tokens = sum(int(e.get("prefix_cached_tokens") or 0) for e in reqs)
     total_completion_tokens = sum(int(e.get("completion_tokens") or 0) for e in reqs)
     total_wire_bytes = sum(int(e.get("wire_bytes") or 0) for e in reqs)
+    prefix_hit_rate = round(total_prefix_cached_tokens / total_prompt_tokens, 4) if total_prompt_tokens > 0 else 0.0
 
     ttfts = sorted(
         float(e["ttft_ms"])
@@ -167,6 +169,8 @@ def summarize_telemetry(path: str | Path) -> dict[str, Any]:
         "errors_total": len(error_reqs),
         "failover_events": len(failover_reqs),
         "total_prompt_tokens": total_prompt_tokens,
+        "total_prefix_cached_tokens": total_prefix_cached_tokens,
+        "prefix_cache_hit_rate": prefix_hit_rate,
         "total_completion_tokens": total_completion_tokens,
         "total_wire_bytes": total_wire_bytes,
         "ttft_ms_p50": ttft_p50,
@@ -181,7 +185,7 @@ def format_telemetry_report(summary: dict[str, Any]) -> str:
         f"# Borrow Federated LLM Telemetry Summary ({summary['log_path']})",
         "",
         f"- Requests: `{summary['requests_total']}` (stream=`{summary['stream_requests']}`, errors=`{summary['errors_total']}`, failovers=`{summary['failover_events']}`)",
-        f"- Tokens: prompt=`{summary['total_prompt_tokens']}`, completion=`{summary['total_completion_tokens']}`, wire_bytes=`{summary['total_wire_bytes']}`",
+        f"- Tokens: prompt=`{summary['total_prompt_tokens']}` (prefix_cached=`{summary.get('total_prefix_cached_tokens', 0)}`, hit_rate=`{summary.get('prefix_cache_hit_rate', 0.0):.2%}`), completion=`{summary['total_completion_tokens']}`, wire_bytes=`{summary['total_wire_bytes']}`",
         f"- Latency/Speed: TTFT p50=`{summary['ttft_ms_p50']} ms`, p95=`{summary['ttft_ms_p95']} ms`, decode median=`{summary['decode_tps_median']} tok/s`",
         "",
         "## Empirical Frictions",

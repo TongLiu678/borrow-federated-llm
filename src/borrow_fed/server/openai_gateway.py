@@ -154,6 +154,11 @@ class FederatedMlxEngine:
         self.mode = "local_solo"
 
     def _failover_to_local_solo(self, reason: str) -> None:
+        if self.runner is not None and hasattr(self.runner, "clear_prefix_cache"):
+            try:
+                self.runner.clear_prefix_cache()
+            except Exception:
+                pass
         if self.remote_client is not None:
             try:
                 self.remote_client.close()
@@ -260,6 +265,11 @@ class FederatedMlxEngine:
         }
 
     def close(self) -> None:
+        if self.runner is not None and hasattr(self.runner, "clear_prefix_cache"):
+            try:
+                self.runner.clear_prefix_cache()
+            except Exception:
+                pass
         if self.remote_client is not None:
             self.remote_client.close()
 
@@ -319,6 +329,7 @@ class _GatewayHandler(BaseHTTPRequestHandler):
         wire_bytes: int,
         finish_reason: str | None,
         failovers_before: int,
+        prefix_cached_tokens: int = 0,
         error: str = "",
     ) -> None:
         logger = getattr(self.server, "telemetry", None)
@@ -333,6 +344,7 @@ class _GatewayHandler(BaseHTTPRequestHandler):
                 "mode": getattr(self.server.engine, "mode", "unknown"),
                 "stream": bool(stream),
                 "prompt_tokens": int(prompt_tokens),
+                "prefix_cached_tokens": int(prefix_cached_tokens),
                 "completion_tokens": int(completion_tokens),
                 "ttft_ms": round(float(ttft_ms), 2),
                 "decode_tokens_per_sec": round(float(decode_tps), 2),
@@ -378,6 +390,7 @@ class _GatewayHandler(BaseHTTPRequestHandler):
         model_name = getattr(self.server.engine, "model_id", "unknown")
         stream = False
         prompt_tokens = 0
+        prefix_cached_tokens = 0
         completion_tokens = 0
         ttft_ms = 0.0
         wire_bytes = 0
@@ -427,6 +440,8 @@ class _GatewayHandler(BaseHTTPRequestHandler):
                     completion_tokens += 1
                     if step.get("ttft_ms") is not None:
                         ttft_ms = float(step["ttft_ms"])
+                    if step.get("prefix_cached_tokens"):
+                        prefix_cached_tokens = max(prefix_cached_tokens, int(step["prefix_cached_tokens"]))
                     wire_bytes += int(step.get("wire_tx_bytes") or 0) + int(step.get("wire_rx_bytes") or 0)
                     last_reason = step["finish_reason"]
                     delta_obj: dict[str, Any] = {"content": step["delta_text"]} if step["delta_text"] else {}
@@ -469,6 +484,7 @@ class _GatewayHandler(BaseHTTPRequestHandler):
                     wire_bytes=wire_bytes,
                     finish_reason=finish_reason,
                     failovers_before=failovers_before,
+                    prefix_cached_tokens=prefix_cached_tokens,
                 )
                 telemetry_recorded = True
                 return
@@ -479,6 +495,8 @@ class _GatewayHandler(BaseHTTPRequestHandler):
                 completion_tokens += 1
                 if step.get("ttft_ms") is not None:
                     ttft_ms = float(step["ttft_ms"])
+                if step.get("prefix_cached_tokens"):
+                    prefix_cached_tokens = max(prefix_cached_tokens, int(step["prefix_cached_tokens"]))
                 wire_bytes += int(step.get("wire_tx_bytes") or 0) + int(step.get("wire_rx_bytes") or 0)
                 chunks.append(step["delta_text"])
                 if step["finish_reason"] is not None:
@@ -499,6 +517,7 @@ class _GatewayHandler(BaseHTTPRequestHandler):
                 wire_bytes=wire_bytes,
                 finish_reason=finish_reason,
                 failovers_before=failovers_before,
+                prefix_cached_tokens=prefix_cached_tokens,
             )
             telemetry_recorded = True
             self._send_json(
@@ -527,6 +546,7 @@ class _GatewayHandler(BaseHTTPRequestHandler):
                         "decode_tokens_per_sec": round(dec_tps, 2),
                         "wire_bytes": wire_bytes,
                         "failover_count": self.server.engine.failover_count,
+                        "prefix_cached_tokens": prefix_cached_tokens,
                     },
                 },
             )

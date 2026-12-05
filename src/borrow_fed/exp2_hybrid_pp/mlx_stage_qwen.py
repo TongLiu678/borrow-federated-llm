@@ -12,6 +12,7 @@ Only requires `mlx` + `numpy` (reads `.safetensors` slices directly via stdlib `
 from __future__ import annotations
 
 import argparse
+from collections import OrderedDict
 import gc
 import hashlib
 import http.client
@@ -38,6 +39,7 @@ import numpy as np
 _WIRE_MAGIC = b"BFTW01\x00\x00"
 _FORWARD_ROUTE = re.compile(r"^/v1/forward$")
 _RELEASE_ROUTE = re.compile(r"^/v1/release$")
+_FORK_ROUTE = re.compile(r"^/v1/session/fork/?$")
 _HEALTH_ROUTE = re.compile(r"^/v1/health$")
 _INIT_STAGE_ROUTE = re.compile(r"^/v1/init_stage$")
 _LOAD_LAYER_ROUTE = re.compile(r"^/v1/load_layer$")
@@ -907,6 +909,36 @@ class MlxShardedQwenStage:
         with self._lock:
             self._sessions.pop(session_id, None)
 
+    def fork_session(self, src_session_id: str, dst_session_id: str, prefix_len: int) -> bool:
+        """Clone/slice the first `prefix_len` tokens of KV state into a fresh session (thread-safe materialized CoW)."""
+        plen = int(prefix_len)
+        if plen <= 0:
+            return False
+        with self._lock:
+            src_caches = self._sessions.get(src_session_id)
+            if not src_caches or len(src_caches) != self.num_layers:
+                return False
+            forked: list[tuple[mx.array, mx.array] | None] = []
+            to_eval: list[mx.array] = []
+            for kv in src_caches:
+                if kv is None:
+                    return False
+                k, v = kv
+                cur_len = int(k.shape[2])
+                if cur_len < plen or int(v.shape[2]) < plen:
+                    return False
+                if cur_len == plen and int(v.shape[2]) == plen:
+                    k_sl, v_sl = k, v
+                else:
+                    k_sl = k[:, :, :plen, :]
+                    v_sl = v[:, :, :plen, :]
+                to_eval.extend((k_sl, v_sl))
+                forked.append((k_sl, v_sl))
+            if to_eval:
+                mx.eval(*to_eval)
+            self._sessions[dst_session_id] = forked
+            return True
+
     def stats(self) -> dict[str, Any]:
         return {
             "backend": "mlx_metal",
@@ -1092,6 +1124,16 @@ class _MlxStageHandler(BaseHTTPRequestHandler):
                 self._send_json(200, {"released": True, "session_id": sid})
                 return
 
+            if _FORK_ROUTE.match(self.path):
+                stage = self.server.stage
+                doc = json.loads(body.decode("utf-8")) if body else {}
+                src_sid = str(doc.get("src_session_id", ""))
+                dst_sid = str(doc.get("dst_session_id", ""))
+                plen = int(doc.get("prefix_len") or 0)
+                ok = stage.fork_session(src_sid, dst_sid, plen) if stage is not None else False
+                self._send_json(200, {"forked": bool(ok), "dst_session_id": dst_sid, "prefix_len": plen})
+                return
+
             self._send_json(404, {"error": "not_found"})
         except Exception as exc:
             self._send_json(500, {"error": "internal_error", "detail": str(exc)})
@@ -1142,6 +1184,9 @@ class DirectMlxStageClient:
 
     def release(self, session_id: str) -> None:
         self.stage.release_session(session_id)
+
+    def fork_session(self, src_session_id: str, dst_session_id: str, prefix_len: int) -> bool:
+        return self.stage.fork_session(src_session_id, dst_session_id, prefix_len)
 
     def health(self) -> dict[str, Any]:
         return {"status": "ok", "stage": self.stage.stats()}
@@ -1261,6 +1306,29 @@ class HttpMlxStageClient:
         )
         if status != 200:
             raise RuntimeError(f"Remote MLX /v1/release failed ({status}): {resp_raw[:256]!r}")
+
+    def fork_session(self, src_session_id: str, dst_session_id: str, prefix_len: int) -> bool:
+        payload = json.dumps(
+            {
+                "src_session_id": src_session_id,
+                "dst_session_id": dst_session_id,
+                "prefix_len": int(prefix_len),
+            },
+            separators=(",", ":"),
+        ).encode("utf-8")
+        status, resp_raw = self._request(
+            "POST",
+            "/v1/session/fork",
+            body=payload,
+            headers={"Content-Type": "application/json"},
+        )
+        if status != 200:
+            return False
+        try:
+            doc = json.loads(resp_raw.decode("utf-8"))
+            return bool(doc.get("forked"))
+        except Exception:
+            return False
 
     def health(self) -> dict[str, Any]:
         status, raw = self._request("GET", "/v1/health")
@@ -1406,13 +1474,34 @@ def push_stage_from_local_model(
 
 
 class MlxPipelineRunner:
-    """End-to-end pure-MLX multi-stage greedy & streaming runner with sampling pushdown."""
+    """End-to-end pure-MLX multi-stage greedy & streaming runner with sampling pushdown & Shared-Prefix KV cache."""
 
-    def __init__(self, stage_clients: list[Any], tokenizer: Any) -> None:
+    def __init__(
+        self,
+        stage_clients: list[Any],
+        tokenizer: Any,
+        *,
+        max_prefix_sessions: int = 4,
+        min_prefix_cache_tokens: int = 64,
+    ) -> None:
         if not stage_clients:
             raise ValueError("MlxPipelineRunner requires at least one stage client")
         self.stage_clients = list(stage_clients)
         self.tokenizer = tokenizer
+        self.max_prefix_sessions = max(0, int(max_prefix_sessions))
+        self.min_prefix_cache_tokens = max(1, int(min_prefix_cache_tokens))
+        self._prefix_lru: OrderedDict[str, list[int]] = OrderedDict()
+
+    def clear_prefix_cache(self) -> None:
+        """Release all pinned Shared-Prefix KV snapshots across all pipeline stages."""
+        sids = list(self._prefix_lru.keys())
+        self._prefix_lru.clear()
+        for psid in sids:
+            for client in self.stage_clients:
+                try:
+                    client.release(psid)
+                except Exception:
+                    pass
 
     def _run_step(
         self,
@@ -1468,6 +1557,7 @@ class MlxPipelineRunner:
         stop_on_eos: bool = True,
         stop_sequences: list[str] | None = None,
         session_id: str | None = None,
+        enable_prefix_cache: bool = True,
     ) -> Iterator[dict[str, Any]]:
         """Yield per-token streaming dicts safe for SSE / OpenAI chat completions."""
         if isinstance(prompt_or_ids, str):
@@ -1486,20 +1576,57 @@ class MlxPipelineRunner:
         gen_ids: list[int] = []
         prev_text = ""
 
+        cached_prefix_len = 0
+        prefill_past_len = 0
+        prefill_ids = prompt_ids
+        prefill_done = False
+
+        if enable_prefix_cache and self.max_prefix_sessions > 0 and len(prompt_ids) > self.min_prefix_cache_tokens:
+            best_sid = ""
+            best_lcp = 0
+            for psid, ptokens in self._prefix_lru.items():
+                limit = min(len(ptokens), len(prompt_ids) - 1)
+                lcp = 0
+                while lcp < limit and ptokens[lcp] == prompt_ids[lcp]:
+                    lcp += 1
+                if lcp >= self.min_prefix_cache_tokens and lcp > best_lcp:
+                    best_lcp = lcp
+                    best_sid = psid
+            if best_sid and best_lcp >= self.min_prefix_cache_tokens:
+                fork_ok = True
+                for client in self.stage_clients:
+                    fork_fn = getattr(client, "fork_session", None)
+                    if fork_fn is None or not fork_fn(best_sid, sid, best_lcp):
+                        fork_ok = False
+                        break
+                if fork_ok:
+                    cached_prefix_len = best_lcp
+                    prefill_past_len = best_lcp
+                    prefill_ids = prompt_ids[best_lcp:]
+                    self._prefix_lru.move_to_end(best_sid)
+                else:
+                    for client in self.stage_clients:
+                        try:
+                            client.release(sid)
+                        except Exception:
+                            pass
+
         try:
             t_prefill0 = time.perf_counter()
             next_tok, tx0, rx0 = self._run_step(
                 sid,
-                input_ids=mx.array([prompt_ids], dtype=mx.int64),
-                past_len=0,
+                input_ids=mx.array([prefill_ids], dtype=mx.int64),
+                past_len=prefill_past_len,
                 greedy_pushdown=greedy_pushdown,
                 temperature=temperature,
             )
+            prefill_done = True
             ttft_ms: float | None = (time.perf_counter() - t_prefill0) * 1000.0
             past_len = len(prompt_ids)
             cur_tx, cur_rx = tx0, rx0
 
             for step_idx in range(max_new_tokens):
+                step_cached = cached_prefix_len if step_idx == 0 else 0
                 if step_idx > 0:
                     next_tok, cur_tx, cur_rx = self._run_step(
                         sid,
@@ -1516,6 +1643,7 @@ class MlxPipelineRunner:
                         "delta_text": "",
                         "step": step_idx,
                         "ttft_ms": ttft_ms,
+                        "prefix_cached_tokens": step_cached,
                         "wire_tx_bytes": cur_tx,
                         "wire_rx_bytes": cur_rx,
                         "finish_reason": "stop",
@@ -1537,6 +1665,7 @@ class MlxPipelineRunner:
                             "delta_text": delta,
                             "step": step_idx,
                             "ttft_ms": ttft_ms,
+                            "prefix_cached_tokens": step_cached,
                             "wire_tx_bytes": cur_tx,
                             "wire_rx_bytes": cur_rx,
                             "finish_reason": "stop",
@@ -1559,11 +1688,45 @@ class MlxPipelineRunner:
                     "delta_text": delta,
                     "step": step_idx,
                     "ttft_ms": ttft_ms,
+                    "prefix_cached_tokens": step_cached,
                     "wire_tx_bytes": cur_tx,
                     "wire_rx_bytes": cur_rx,
                     "finish_reason": finish_reason,
                 }
         finally:
+            if (
+                enable_prefix_cache
+                and prefill_done
+                and self.max_prefix_sessions > 0
+                and len(prompt_ids) >= self.min_prefix_cache_tokens
+            ):
+                # Pin only the prompt KV slice if prefix isn't already covered near-completely
+                already_pinned = any(
+                    len(pt) == len(prompt_ids) and pt == prompt_ids for pt in self._prefix_lru.values()
+                )
+                if not already_pinned:
+                    pin_sid = f"pfx-{secrets.token_hex(6)}"
+                    pin_ok = True
+                    for client in self.stage_clients:
+                        fork_fn = getattr(client, "fork_session", None)
+                        if fork_fn is None or not fork_fn(sid, pin_sid, len(prompt_ids)):
+                            pin_ok = False
+                            break
+                    if pin_ok:
+                        self._prefix_lru[pin_sid] = list(prompt_ids)
+                        while len(self._prefix_lru) > self.max_prefix_sessions:
+                            evict_sid, _ = self._prefix_lru.popitem(last=False)
+                            for client in self.stage_clients:
+                                try:
+                                    client.release(evict_sid)
+                                except Exception:
+                                    pass
+                    else:
+                        for client in self.stage_clients:
+                            try:
+                                client.release(pin_sid)
+                            except Exception:
+                                pass
             for client in self.stage_clients:
                 try:
                     client.release(sid)
