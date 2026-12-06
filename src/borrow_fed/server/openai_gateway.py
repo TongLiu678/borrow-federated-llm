@@ -204,6 +204,7 @@ class FederatedMlxEngine:
             with self._gen_lock:
                 assert self.runner is not None
                 emitted_any = False
+                did_failover = False
                 try:
                     for item in self.runner.generate_stream(
                         prompt_ids,
@@ -213,12 +214,15 @@ class FederatedMlxEngine:
                         greedy_pushdown=True,
                     ):
                         emitted_any = True
-                        yield item
+                        step_out = dict(item)
+                        step_out["failover_triggered"] = False
+                        yield step_out
                     self.requests_served += 1
                     return
                 except Exception as exc:
                     if emitted_any or self.mode != "two_node_zero_disk":
                         raise
+                    did_failover = True
                     self._failover_to_local_solo(f"runtime_failover: {exc}")
 
                 # Retry seamlessly on freshly loaded local_solo
@@ -230,7 +234,9 @@ class FederatedMlxEngine:
                     stop_sequences=stop_list,
                     greedy_pushdown=True,
                 ):
-                    yield item
+                    step_out = dict(item)
+                    step_out["failover_triggered"] = did_failover
+                    yield step_out
                 self.requests_served += 1
 
         return len(prompt_ids), _gen()
@@ -330,12 +336,14 @@ class _GatewayHandler(BaseHTTPRequestHandler):
         finish_reason: str | None,
         failovers_before: int,
         prefix_cached_tokens: int = 0,
+        failover_triggered: bool | None = None,
         error: str = "",
     ) -> None:
         logger = getattr(self.server, "telemetry", None)
         if logger is None:
             return
         failover_now = int(getattr(self.server.engine, "failover_count", 0))
+        eff_failover = bool(failover_triggered) if failover_triggered is not None else (failover_now > failovers_before)
         logger.record(
             {
                 "event": "chat_completion",
@@ -351,7 +359,7 @@ class _GatewayHandler(BaseHTTPRequestHandler):
                 "total_ms": round(float(total_ms), 2),
                 "wire_bytes": int(wire_bytes),
                 "finish_reason": finish_reason,
-                "failover_triggered": failover_now > failovers_before,
+                "failover_triggered": eff_failover,
                 "failover_count": failover_now,
                 "error": error or None,
             }
@@ -396,7 +404,10 @@ class _GatewayHandler(BaseHTTPRequestHandler):
         wire_bytes = 0
         finish_reason: str | None = None
         failovers_before = int(getattr(self.server.engine, "failover_count", 0))
+        step_failover: bool | None = None
+        headers_sent = False
         t0 = time.perf_counter()
+        t_first_token: float | None = None
         telemetry_recorded = False
         try:
             length = int(self.headers.get("Content-Length", "0"))
@@ -423,6 +434,7 @@ class _GatewayHandler(BaseHTTPRequestHandler):
                 self.send_header("Connection", "close")
                 self._cors_headers()
                 self.end_headers()
+                headers_sent = True
                 self.close_connection = True
 
                 first_chunk = {
@@ -438,6 +450,10 @@ class _GatewayHandler(BaseHTTPRequestHandler):
                 last_reason: str | None = None
                 for step in gen_iter:
                     completion_tokens += 1
+                    if t_first_token is None:
+                        t_first_token = time.perf_counter()
+                    if "failover_triggered" in step:
+                        step_failover = bool(step_failover) or bool(step["failover_triggered"])
                     if step.get("ttft_ms") is not None:
                         ttft_ms = float(step["ttft_ms"])
                     if step.get("prefix_cached_tokens"):
@@ -469,8 +485,9 @@ class _GatewayHandler(BaseHTTPRequestHandler):
                     finish_reason = str(last_reason)
                 self.wfile.write(b"data: [DONE]\n\n")
                 self.wfile.flush()
-                total_s = time.perf_counter() - t0
-                dec_s = max(total_s - (ttft_ms / 1000.0), 1e-9)
+                t_end = time.perf_counter()
+                total_s = t_end - t0
+                dec_s = max(t_end - t_first_token, 1e-9) if t_first_token is not None else max(total_s - (ttft_ms / 1000.0), 1e-9)
                 dec_tps = max(0, completion_tokens - 1) / dec_s if completion_tokens > 1 else 0.0
                 self._record_telemetry(
                     comp_id=comp_id,
@@ -485,6 +502,7 @@ class _GatewayHandler(BaseHTTPRequestHandler):
                     finish_reason=finish_reason,
                     failovers_before=failovers_before,
                     prefix_cached_tokens=prefix_cached_tokens,
+                    failover_triggered=step_failover,
                 )
                 telemetry_recorded = True
                 return
@@ -493,6 +511,10 @@ class _GatewayHandler(BaseHTTPRequestHandler):
             finish_reason = "stop"
             for step in gen_iter:
                 completion_tokens += 1
+                if t_first_token is None:
+                    t_first_token = time.perf_counter()
+                if "failover_triggered" in step:
+                    step_failover = bool(step_failover) or bool(step["failover_triggered"])
                 if step.get("ttft_ms") is not None:
                     ttft_ms = float(step["ttft_ms"])
                 if step.get("prefix_cached_tokens"):
@@ -501,8 +523,9 @@ class _GatewayHandler(BaseHTTPRequestHandler):
                 chunks.append(step["delta_text"])
                 if step["finish_reason"] is not None:
                     finish_reason = str(step["finish_reason"])
-            total_s = time.perf_counter() - t0
-            dec_s = max(total_s - (ttft_ms / 1000.0), 1e-9)
+            t_end = time.perf_counter()
+            total_s = t_end - t0
+            dec_s = max(t_end - t_first_token, 1e-9) if t_first_token is not None else max(total_s - (ttft_ms / 1000.0), 1e-9)
             dec_tps = max(0, completion_tokens - 1) / dec_s if completion_tokens > 1 else 0.0
 
             self._record_telemetry(
@@ -518,6 +541,7 @@ class _GatewayHandler(BaseHTTPRequestHandler):
                 finish_reason=finish_reason,
                 failovers_before=failovers_before,
                 prefix_cached_tokens=prefix_cached_tokens,
+                failover_triggered=step_failover,
             )
             telemetry_recorded = True
             self._send_json(
@@ -564,9 +588,18 @@ class _GatewayHandler(BaseHTTPRequestHandler):
                     wire_bytes=wire_bytes,
                     finish_reason=finish_reason,
                     failovers_before=failovers_before,
+                    failover_triggered=step_failover,
                     error=str(exc),
                 )
-            self._send_json(500, {"error": {"message": str(exc), "type": "internal_error"}})
+            if not headers_sent:
+                self._send_json(500, {"error": {"message": str(exc), "type": "internal_error"}})
+            else:
+                try:
+                    self.wfile.write(f"data: {json.dumps({'error': {'message': str(exc), 'type': 'internal_error'}}, ensure_ascii=False)}\n\n".encode("utf-8"))
+                    self.wfile.write(b"data: [DONE]\n\n")
+                    self.wfile.flush()
+                except OSError:
+                    pass
 
 
 class OpenAIGatewayService:

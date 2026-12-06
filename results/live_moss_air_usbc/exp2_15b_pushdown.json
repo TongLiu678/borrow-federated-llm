@@ -1,5 +1,5 @@
 {
-  "model": "/Users/lt/.cache/huggingface/hub/models--Qwen--Qwen2.5-1.5B-Instruct/snapshots/989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+  "model": "Qwen/Qwen2.5-1.5B-Instruct",
   "wire_reduction_factor": 55.3,
   "rows": [
     {

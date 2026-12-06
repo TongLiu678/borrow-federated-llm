@@ -1,7 +1,7 @@
 {
   "experiment": "exp3_pd_disagg",
   "timestamp_utc": "2026-12-02T00:37:01.312449+00:00",
-  "model_path": "/Users/lt/.cache/huggingface/hub/models--Qwen--Qwen2.5-0.5B-Instruct/snapshots/7ae557604adf67be50417f59c2c2f167def9a775",
+  "model_path": "Qwen/Qwen2.5-0.5B-Instruct",
   "device": "mps",
   "dtype": "torch.float16",
   "num_requests": 6,

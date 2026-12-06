@@ -1,7 +1,7 @@
 # Experiment 3: Disaggregated Prefill-Decode (PD Separation) over Seam A KV Handoff
 
 - **Timestamp (UTC)**: `2026-12-02T00:37:01.312449+00:00`
-- **Model**: `/Users/lt/.cache/huggingface/hub/models--Qwen--Qwen2.5-0.5B-Instruct/snapshots/7ae557604adf67be50417f59c2c2f167def9a775`
+- **Model**: `Qwen/Qwen2.5-0.5B-Instruct`
 - **Prefill Device / Dtype**: `mps` / `torch.float16`
 - **Workload**: `6` requests × `512` prompt tokens → `48` generated tokens each
 - **Decode Target**: `http://192.168.2.1:8744`

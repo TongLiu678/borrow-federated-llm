@@ -10,12 +10,31 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 import json
+import math
 import os
 from pathlib import Path
 import statistics
 import sys
 import threading
 from typing import Any
+
+
+def _safe_int(val: Any) -> int:
+    try:
+        if isinstance(val, bool):
+            return 0
+        return int(val or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _safe_pos_float(val: Any) -> float | None:
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return None
+    f = float(val)
+    if not math.isfinite(f) or f <= 0.0:
+        return None
+    return f
 
 
 def _now_iso() -> str:
@@ -40,16 +59,28 @@ class TelemetryLogger:
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path).expanduser()
         self._lock = threading.Lock()
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
 
     def record(self, event: dict[str, Any]) -> None:
-        payload = {"schema_version": 1, "ts": event.get("ts") or _now_iso(), **event}
-        line = json.dumps(payload, ensure_ascii=False)
         try:
+            payload = dict(event)
+            if not payload.get("schema_version"):
+                payload["schema_version"] = 1
+            if not payload.get("ts"):
+                payload["ts"] = _now_iso()
+            line = (
+                json.dumps(payload, ensure_ascii=False, default=str)
+                .replace("\u2028", "\\u2028")
+                .replace("\u2029", "\\u2029")
+            )
             with self._lock:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
                 with open(self.path, "a", encoding="utf-8") as f:
                     f.write(line + "\n")
-        except OSError:
+        except (OSError, TypeError, ValueError, UnicodeError):
             return
 
 
@@ -57,8 +88,12 @@ def load_telemetry_events(path: str | Path) -> list[dict[str, Any]]:
     p = Path(path).expanduser()
     if not p.is_file():
         return []
+    try:
+        raw_text = p.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return []
     events: list[dict[str, Any]] = []
-    for raw in p.read_text(encoding="utf-8", errors="ignore").splitlines():
+    for raw in raw_text.split("\n"):
         line = raw.strip()
         if not line:
             continue
@@ -79,23 +114,22 @@ def summarize_telemetry(path: str | Path) -> dict[str, Any]:
     error_reqs = [e for e in reqs if e.get("error")]
     failover_reqs = [e for e in reqs if e.get("failover_triggered")]
 
-    total_prompt_tokens = sum(int(e.get("prompt_tokens") or 0) for e in reqs)
-    total_prefix_cached_tokens = sum(int(e.get("prefix_cached_tokens") or 0) for e in reqs)
-    total_completion_tokens = sum(int(e.get("completion_tokens") or 0) for e in reqs)
-    total_wire_bytes = sum(int(e.get("wire_bytes") or 0) for e in reqs)
-    prefix_hit_rate = round(total_prefix_cached_tokens / total_prompt_tokens, 4) if total_prompt_tokens > 0 else 0.0
+    total_prompt_tokens = sum(_safe_int(e.get("prompt_tokens")) for e in reqs)
+    total_prefix_cached_tokens = sum(_safe_int(e.get("prefix_cached_tokens")) for e in reqs)
+    total_completion_tokens = sum(_safe_int(e.get("completion_tokens")) for e in reqs)
+    total_wire_bytes = sum(_safe_int(e.get("wire_bytes")) for e in reqs)
+    raw_hit = total_prefix_cached_tokens / total_prompt_tokens if total_prompt_tokens > 0 else 0.0
+    prefix_hit_rate = round(min(1.0, max(0.0, raw_hit)), 4)
 
     ttfts = sorted(
-        float(e["ttft_ms"])
+        v
         for e in reqs
-        if not e.get("error") and isinstance(e.get("ttft_ms"), (int, float)) and float(e["ttft_ms"]) > 0
+        if not e.get("error") and (v := _safe_pos_float(e.get("ttft_ms"))) is not None
     )
     tps_vals = sorted(
-        float(e["decode_tokens_per_sec"])
+        v
         for e in reqs
-        if not e.get("error")
-        and isinstance(e.get("decode_tokens_per_sec"), (int, float))
-        and float(e["decode_tokens_per_sec"]) > 0
+        if not e.get("error") and (v := _safe_pos_float(e.get("decode_tokens_per_sec"))) is not None
     )
 
     ttft_p50 = round(_percentile(ttfts, 50.0), 2)
@@ -126,13 +160,13 @@ def summarize_telemetry(path: str | Path) -> dict[str, Any]:
     outliers = [
         e for e in reqs
         if not e.get("error")
-        and isinstance(e.get("ttft_ms"), (int, float))
+        and (tv := _safe_pos_float(e.get("ttft_ms"))) is not None
         and ttft_p50 > 0
-        and float(e["ttft_ms"]) > 2.5 * ttft_p50
-        and float(e["ttft_ms"]) > 100.0
+        and tv > 2.5 * ttft_p50
+        and tv > 100.0
     ]
     if outliers:
-        worst = max(float(e["ttft_ms"]) for e in outliers)
+        worst = max(_safe_pos_float(e.get("ttft_ms")) or 0.0 for e in outliers)
         frictions.append(
             {
                 "kind": "ttft_outlier",
@@ -145,12 +179,12 @@ def summarize_telemetry(path: str | Path) -> dict[str, Any]:
     low_tps = [
         e for e in reqs
         if not e.get("error")
-        and int(e.get("completion_tokens") or 0) >= 8
-        and isinstance(e.get("decode_tokens_per_sec"), (int, float))
-        and 0 < float(e["decode_tokens_per_sec"]) < 3.0
+        and _safe_int(e.get("completion_tokens")) >= 8
+        and (dv := _safe_pos_float(e.get("decode_tokens_per_sec"))) is not None
+        and dv < 3.0
     ]
     if low_tps:
-        worst_tps = min(float(e["decode_tokens_per_sec"]) for e in low_tps)
+        worst_tps = min(_safe_pos_float(e.get("decode_tokens_per_sec")) or 0.0 for e in low_tps)
         frictions.append(
             {
                 "kind": "low_throughput",

@@ -2,7 +2,7 @@
   "experiment": "exp4_zero_disk_14b",
   "timestamp_utc": "2026-12-03T12:33:15.939487+00:00",
   "model_name": "mlx-community/Qwen2.5-14B-Instruct-4bit",
-  "model_path": "/Users/lt/.cache/huggingface/hub/models--mlx-community--Qwen2.5-14B-Instruct-4bit/snapshots/dad510143ae5cdb1466778bde3161460f9e9f604",
+  "model_path": "mlx-community/Qwen2.5-14B-Instruct-4bit",
   "total_layers": 48,
   "split": "0-32+32-48",
   "link_desc": "USB-C 192.168.2.1:8742",

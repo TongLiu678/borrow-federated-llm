@@ -2,7 +2,7 @@
   "experiment": "exp1_kv_borrow",
   "timestamp_utc": "2026-12-01T09:16:26.161847+00:00",
   "config": {
-    "model_path": "/Users/lt/.cache/huggingface/hub/models--Qwen--Qwen2.5-1.5B-Instruct/snapshots/989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+    "model_path": "Qwen/Qwen2.5-1.5B-Instruct",
     "device": "mps",
     "dtype": "torch.float16",
     "store_mode": "http_live",

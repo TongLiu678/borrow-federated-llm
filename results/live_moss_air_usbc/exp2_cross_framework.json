@@ -1,5 +1,5 @@
 {
-  "model": "/Users/lt/.cache/huggingface/hub/models--Qwen--Qwen2.5-0.5B-Instruct/snapshots/7ae557604adf67be50417f59c2c2f167def9a775",
+  "model": "Qwen/Qwen2.5-0.5B-Instruct",
   "prompt": "Explain in one concise sentence why pipeline parallelism reduces per-node memory footprint during large language model inference:",
   "stage1_url": "http://192.168.2.1:8742",
   "stage1_health": {

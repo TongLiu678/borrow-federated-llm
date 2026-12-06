@@ -1,6 +1,6 @@
 # Experiment 2: Sub-RAM Hybrid Serial-Parallel Execution Benchmark
 
-- **Model**: `/Users/lt/.cache/huggingface/hub/models--Qwen--Qwen2.5-0.5B-Instruct/snapshots/7ae557604adf67be50417f59c2c2f167def9a775`
+- **Model**: `Qwen/Qwen2.5-0.5B-Instruct`
 - **Device / Dtype**: `cpu` / `torch.bfloat16`
 - **Prompt tokens / Max new tokens**: `21` / `12`
 - **Seam A link**: `4000.0` Mbps, `0.25` ms RTT

@@ -223,3 +223,49 @@ def test_gateway_http_records_stream_nonstream_failover_and_error(tmp_path: Path
     assert summary["failover_events"] == 1
     assert summary["errors_total"] == 1
     assert summary["total_wire_bytes"] == 576
+
+
+def test_telemetry_handles_corrupt_values_u2028_and_unwritable_dir(tmp_path: Path) -> None:
+    log_path = tmp_path / "hardened.jsonl"
+    logger = TelemetryLogger(log_path)
+    # Non-JSON-serializable value + U+2028 Unicode line separator + explicit None ts must never raise or split line
+    logger.record(
+        {
+            "ts": None,
+            "event": "chat_completion",
+            "stream": False,
+            "prompt_tokens": 100,
+            "prefix_cached_tokens": 150,  # exceeds prompt_tokens -> must clamp to 1.0
+            "completion_tokens": 5,
+            "ttft_ms": 15.0,
+            "decode_tokens_per_sec": 30.0,
+            "obj": object(),
+        }
+    )
+    logger.record(
+        {
+            "ts": None,
+            "event": "chat_completion",
+            "stream": False,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "error": "diagnostic\u2028continued",
+        }
+    )
+    # Malformed numeric / Infinity rows alongside valid row must not abort aggregation
+    with open(log_path, "a", encoding="utf-8") as f:
+        f.write(json.dumps({"event": "chat_completion", "prompt_tokens": "N/A", "ttft_ms": "bad"}) + "\n")
+        f.write('{"event": "chat_completion", "ttft_ms": Infinity, "decode_tokens_per_sec": NaN}\n')
+
+    summary = summarize_telemetry(log_path)
+    assert summary["requests_total"] == 4
+    assert summary["errors_total"] == 1
+    assert summary["prefix_cache_hit_rate"] == 1.0
+    assert json.loads(json.dumps(summary))["ttft_ms_p50"] == 15.0
+
+    # Unwritable path must be ignored safely (best-effort guarantee)
+    file_as_dir = tmp_path / "not_a_dir"
+    file_as_dir.write_text("x", encoding="utf-8")
+    bad_logger = TelemetryLogger(file_as_dir / "nested.jsonl")
+    bad_logger.record({"event": "chat_completion"})
+

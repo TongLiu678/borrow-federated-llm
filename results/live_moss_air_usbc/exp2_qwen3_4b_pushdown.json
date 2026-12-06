@@ -1,5 +1,5 @@
 {
-  "model": "/Users/lt/.cache/huggingface/hub/models--Qwen--Qwen3-4B/snapshots/1cfa9a7208912126459214e8b04321603b3df60c",
+  "model": "Qwen/Qwen3-4B",
   "dtype": "float16",
   "split": "0-24+24-36",
   "wire_reduction_factor": 31.8,

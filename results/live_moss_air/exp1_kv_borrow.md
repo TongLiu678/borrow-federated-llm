@@ -1,7 +1,7 @@
 # Experiment 1: Bounded-RAM Cross-OS KV Borrowing
 
 - **Timestamp (UTC)**: `2026-12-01T09:02:23.442433+00:00`
-- **Model**: `/Users/lt/.cache/huggingface/hub/models--Qwen--Qwen2.5-1.5B-Instruct/snapshots/989aa7980e4cf806f80c7fef2b1adb7bc71aa306`
+- **Model**: `Qwen/Qwen2.5-1.5B-Instruct`
 - **Device / Dtype**: `mps` / `torch.float16`
 - **Seam A Mode**: `http_live` (`http://10.10.32.131:8740`)
 - **Schedule**: 6-turn alternating sessions (`A1 -> B1 -> [prefetch A] B2 -> A2 -> [prefetch B] A3 -> B3`), `max_new_tokens=16`, `turn_delta_tokens=16`
