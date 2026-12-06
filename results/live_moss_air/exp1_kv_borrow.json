@@ -6,7 +6,7 @@
     "device": "mps",
     "dtype": "torch.float16",
     "store_mode": "http_live",
-    "store_url": "http://10.10.32.131:8740",
+    "store_url": "http://192.0.2.10:8740",
     "prompt_lengths": [
       256,
       512,

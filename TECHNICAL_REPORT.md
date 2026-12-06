@@ -8,7 +8,7 @@
 
 - **`MOSS-2.local`**：Apple M4 / 32 GB 统一内存，PyTorch 2.12.1 (MPS GPU)
 - **`MacBook-Air.local`**：Apple M4 / 16 GB 统一内存，纯 Apple MLX Metal GPU（零 PyTorch 依赖，磁盘保护水位 $\ge 6\text{ GiB}$）
-- **实测 Wi-Fi 局域网**（`10.10.32.131`）：RTT `36.36 ms`，有效吞吐 `~88 Mbps`
+- **实测 Wi-Fi 局域网**（`192.0.2.10` 示例匿名化地址）：RTT `36.36 ms`，有效吞吐 `~88 Mbps`
 - **实测 USB-C 直连**（`192.168.2.3 → 192.168.2.1`）：RTT `0.40–0.60 ms`（-90×），有效吞吐 `~295 Mbps`（+3.3×）
 
 ---
