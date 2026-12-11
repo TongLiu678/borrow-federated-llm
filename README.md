@@ -2,6 +2,9 @@ English | [中文](README_ZH.md)
 
 # Borrow Federated LLM
 
+[![CI](https://github.com/TongLiu678/borrow-federated-llm/actions/workflows/ci.yml/badge.svg)](https://github.com/TongLiu678/borrow-federated-llm/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+
 A cross-OS storage-compute federated LLM runtime that combines **Borrow Storage** (fixed-lease content-addressed tensor pools), **`borrow-offload`** (cross-node memory/disk headroom contracts), and **heterogeneous cross-framework execution** (PyTorch MPS/CUDA <-> Pure Apple MLX Metal) to run multi-turn agents and 14B models across fragmented personal or lab machines without exhausting RAM or disk space.
 
 ## Architecture Overview
