@@ -30,13 +30,22 @@ from typing import Any, Iterator
 
 from transformers import AutoTokenizer
 
-from borrow_fed.exp2_hybrid_pp.mlx_stage_qwen import (
-    DirectMlxStageClient,
-    HttpMlxStageClient,
-    MlxPipelineRunner,
-    MlxShardedQwenStage,
-    push_stage_from_local_model,
-)
+_MLX_IMPORT_ERROR: ImportError | None = None
+try:
+    from borrow_fed.exp2_hybrid_pp.mlx_stage_qwen import (
+        DirectMlxStageClient,
+        HttpMlxStageClient,
+        MlxPipelineRunner,
+        MlxShardedQwenStage,
+        push_stage_from_local_model,
+    )
+except ImportError as _exc:
+    _MLX_IMPORT_ERROR = _exc
+    DirectMlxStageClient = None  # type: ignore[assignment]
+    HttpMlxStageClient = None  # type: ignore[assignment]
+    MlxPipelineRunner = None  # type: ignore[assignment]
+    MlxShardedQwenStage = None  # type: ignore[assignment]
+    push_stage_from_local_model = None  # type: ignore[assignment]
 from borrow_fed.telemetry import TelemetryLogger
 
 
@@ -61,6 +70,10 @@ class FederatedMlxEngine:
         remote_timeout: float = 180.0,
         probe_timeout: float = 3.0,
     ) -> None:
+        if _MLX_IMPORT_ERROR is not None:
+            raise ImportError(
+                "FederatedMlxEngine requires Apple Silicon optional dependencies ('pip install -e .[mlx]')"
+            ) from _MLX_IMPORT_ERROR
         self.model_path = Path(model_path).resolve()
         self.cfg = json.loads((self.model_path / "config.json").read_text(encoding="utf-8"))
         self.total_layers = int(self.cfg["num_hidden_layers"])
